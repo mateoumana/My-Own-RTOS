@@ -1,6 +1,6 @@
 # My-Own-RTOS
 
-Un sistema operativo de tiempo real (RTOS) escrito desde cero en C para microcontroladores **ARM Cortex-M4**, probado sobre una placa **NUCLEO-L476RG** (STM32L476RG).
+Un sistema operativo de tiempo real (RTOS) escrito desde cero en C para microcontroladores **ARM Cortex-M4**, probado sobre una placa **NUCLEO-L476RG** (STM32L476RG). Incluye, como aplicación final, un **juego de Pong** para dos jugadores que corre sobre el propio RTOS.
 
 El objetivo del proyecto es entender por dentro cómo funciona un RTOS: el cambio de contexto en ensamblador, el planificador por prioridades, los retardos por ticks y los mecanismos de sincronización entre tareas. No usa FreeRTOS ni ningún otro kernel.
 
@@ -8,27 +8,26 @@ El objetivo del proyecto es entender por dentro cómo funciona un RTOS: el cambi
 
 ## Contenido del repositorio
 
-El repositorio contiene dos versiones del sistema operativo, que muestran su evolución:
+El repositorio contiene dos proyectos, que muestran la evolución del sistema operativo:
 
 | Carpeta | Versión | Descripción |
 |---|---|---|
-| [`ledWithMyOwnRTOS/`](ledWithMyOwnRTOS) | **RTOS básico** | El núcleo mínimo de un sistema operativo: creación de tareas, planificador preemptivo por prioridades, cambio de contexto y retardos con `taskDelay()`. Proyecto **bare-metal** (sin HAL), con acceso directo a registros, startup y linker script propios. Demo: 3 LEDs parpadeando a distinta frecuencia y un botón con antirrebote, cada uno en su propia tarea. |
-| [`pongGameRTOS/`](pongGameRTOS) | **RTOS completo** | El sistema operativo ampliado con **mecanismos para comunicar tareas y proteger la memoria compartida**: mutex, semáforos, eventos y colas de mensajes. Integrado con **STM32CubeMX + HAL** y con I2C1 configurado para una pantalla **OLED SSD1306**, como base para un juego de Pong sobre el RTOS. |
+| [`ledWithMyOwnRTOS/`](ledWithMyOwnRTOS) | **RTOS básico** | El núcleo mínimo: creación de tareas, planificador preemptivo por prioridades, cambio de contexto (SysTick y PendSV) y retardos con `taskDelay()`. Proyecto **bare-metal** (sin HAL), con acceso directo a registros, startup y linker script propios. Demo: 3 LEDs parpadeando a 0.5, 1 y 5 Hz y un botón con antirrebote que controla un cuarto LED, cada uno en su propia tarea. |
+| [`pongGameRTOS/`](pongGameRTOS) | **RTOS completo + juego** | El sistema operativo ampliado con **mutex, semáforos y eventos** para comunicar y sincronizar tareas. Integrado con **STM32CubeMX + HAL**. Demo: **juego de Pong** con dos joysticks analógicos (ADC), pantalla **OLED SSD1306** por I2C, botón START/STOP y efectos de sonido con un **buzzer** por PWM. |
 
 ### ¿Qué agrega la versión completa?
 
 | Funcionalidad | `ledWithMyOwnRTOS` (básico) | `pongGameRTOS` (completo) |
 |---|:---:|:---:|
 | Tareas con prioridad y planificador preemptivo | ✅ | ✅ |
-| Cambio de contexto (SysTick) | ✅ | ✅ |
+| Cambio de contexto por tiempo (SysTick, 1 ms) | ✅ | ✅ |
+| Cesión inmediata de la CPU (PendSV) | ✅ | ✅ |
 | `taskDelay()` y tarea Idle | ✅ | ✅ |
-| Cesión inmediata de la CPU (PendSV) | — | ✅ |
 | **Mutex**: exclusión mutua para proteger memoria y periféricos compartidos | — | ✅ |
-| **Semáforos** contadores: sincronizar tareas y controlar recursos limitados | — | ✅ |
+| **Semáforos** contadores: limitar cuántas tareas usan un recurso a la vez | — | ✅ |
 | **Eventos** (banderas de bits): avisar a una o varias tareas de que algo ocurrió | — | ✅ |
-| **Colas de mensajes**: enviar datos de una tarea a otra | — | ✅ |
-| HAL + CubeMX (`.ioc`) | — | ✅ |
-| Pantalla OLED SSD1306 por I2C | — | ✅ |
+| HAL + CubeMX (`.ioc`), reloj a 80 MHz | — | ✅ |
+| ADC, I2C, PWM y pantalla OLED SSD1306 | — | ✅ |
 
 ---
 
@@ -36,32 +35,36 @@ El repositorio contiene dos versiones del sistema operativo, que muestran su evo
 
 - **Planificador preemptivo por prioridades**
   - 16 niveles de prioridad (`0` = la más alta, `15` = la más baja).
-  - Una cola FIFO por prioridad: las tareas con la misma prioridad se reparten la CPU por turnos (*round-robin*).
+  - Una cola FIFO de tareas listas por prioridad: las tareas con la misma prioridad se reparten la CPU por turnos (*round-robin*).
   - Siempre se ejecuta la tarea lista de mayor prioridad.
 - **Tick del sistema con SysTick** a 1 kHz (1 tick = 1 ms, configurable con `RTOS_TICK_RATE_HZ`).
-- **Cambio de contexto en ensamblador** mediante los manejadores `SysTick_Handler` y `PendSV_Handler` (funciones `naked`):
+- **Cambio de contexto en ensamblador** mediante `SysTick_Handler` y `PendSV_Handler` (funciones `naked`):
   - el hardware apila automáticamente `R0-R3, R12, LR, PC, xPSR`;
   - el kernel guarda manualmente `R4-R11` y `EXC_RETURN`;
-  - PendSV permite que una tarea ceda la CPU sin esperar al siguiente tick (por ejemplo, al bloquearse en un mutex).
-- **Tarea Idle** integrada: se ejecuta cuando no hay ninguna tarea lista y se encarga de despertar a las tareas dormidas cuando vence su `taskDelay()`.
+  - **SysTick** cambia de tarea cada 1 ms y suma 1 al contador de ticks;
+  - **PendSV** se dispara por software (bit `PENDSVSET` del registro `ICSR`) para que una tarea ceda la CPU en cuanto se bloquea, sin esperar al siguiente tick.
+- **Estados de tarea**: `TASK_READY` (en la cola de listos), `TASK_RUNNING` (en ejecución) y `TASK_BLOCKED` (esperando un `taskDelay()`, un mutex, un semáforo o un evento). Una tarea bloqueada sale de las colas del planificador y no consume CPU.
+- **`taskDelay(ticks)`**: marca la tarea como `TASK_BLOCKED`, guarda el tiempo en su TCB (`taskSleepTime`) y llama a PendSV.
+- **Tarea Idle** integrada: se ejecuta cuando no hay ninguna tarea lista; descuenta los ticks transcurridos a las tareas dormidas y devuelve a la cola de listos las que cumplen su `taskDelay()`.
 - **Memoria 100 % estática**: el usuario reserva el TCB y el stack de cada tarea; el kernel no usa `malloc`.
-- **Estructuras propias**: lista doblemente enlazada (`list`) y cola FIFO (`queue`).
-- **Comunicación entre tareas y protección de memoria** *(solo en la versión completa, `pongGameRTOS`)*:
-  - **Mutex** con cola de espera: protege una zona de memoria o un periférico compartido para que solo una tarea lo use a la vez. La tarea que no obtiene el mutex se bloquea y no consume CPU.
-  - **Semáforo contador** con cola de espera: sincroniza tareas (una avisa, otra espera) y limita el acceso a recursos con varias unidades disponibles.
-  - **Eventos** (banderas de bits): una tarea activa bits y otras esperan a que se cumpla una o varias condiciones.
-  - **Colas de mensajes**: paso de datos entre tareas sin compartir variables globales.
-- **Códigos de error por módulo**: cada módulo tiene su rango (`0x100` queue, `0x200` list, `0x300` task, `0x400` scheduler, `0x500` portable, `0x600` rtos, `0x700` mutex, `0x800` semaphore, `0x900` events), lo que permite saber de dónde viene un error con solo mirar el código devuelto.
+- **Secciones críticas anidables**: `portableDisableInterrupts()` / `portableEnableInterrupts()` (`CPSID I` / `CPSIE I`) con un contador de anidamiento.
+- **Estructuras propias**: lista doblemente enlazada (`list`) y cola FIFO (`queue`, con `queueCopy()`).
+- **Sincronización entre tareas** *(solo en `pongGameRTOS`)*, todas con cola de espera propia: la tarea que no puede continuar se bloquea y no consume CPU.
+  - **Mutex**: protege una zona de memoria o un periférico para que solo una tarea lo use a la vez. Al liberarlo, la primera tarea en espera lo recibe directamente.
+  - **Semáforo contador**: deja pasar hasta `maxCount` tareas a la vez y bloquea a las siguientes hasta que alguna libere el recurso.
+  - **Eventos** (15 bits por grupo): una tarea activa bits con `eventsSetEvent()` y otras esperan a que se active **cualquiera** (`eventsWaitAny()`) o **todos** (`eventsWaitAll()`) los bits indicados.
+- **Códigos de error por módulo**: cada módulo tiene su propio rango (`0x100` a `0x900`: list, queue, task, scheduler, portable, rtos, mutex, semaphore y events), así que un código devuelto indica de qué módulo viene el error.
 
 ### Funcionamiento general
 
 ```mermaid
 flowchart LR
-    A[SysTick cada 1 ms<br/>o PendSV] --> B[Guardar contexto<br/>R4-R11 + EXC_RETURN]
+    A[SysTick cada 1 ms] --> B[Guardar contexto<br/>R4-R11 + EXC_RETURN]
+    P[PendSV<br/>taskDelay, mutex,<br/>semáforo o evento] --> B
     B --> C[schedulerGetNextTask]
     C --> D{¿Hay tareas listas?}
     D -- Sí --> E[Tarea de mayor prioridad<br/>primera de su cola FIFO]
-    D -- No --> F[Tarea Idle]
+    D -- No --> F[Tarea Idle<br/>despierta a las tareas<br/>cuyo taskDelay venció]
     E --> G[Restaurar contexto]
     F --> G
     G --> H[Retorno de excepción<br/>a la nueva tarea]
@@ -82,12 +85,12 @@ RTOS/
 │                 habilitar/deshabilitar interrupciones (con anidamiento)
 ├── list.c/h      Lista doblemente enlazada
 ├── queue.c/h     Cola FIFO
-├── mutex.c/h     Mutex                    (solo versión completa)
-├── semaphore.c/h Semáforo contador        (solo versión completa)
-└── events.c/h    Grupos de eventos        (solo versión completa)
+├── mutex.c/h     Mutex                    (solo pongGameRTOS)
+├── semaphore.c/h Semáforo contador        (solo pongGameRTOS)
+└── events.c/h    Grupos de eventos        (solo pongGameRTOS)
 ```
 
-`ledWithMyOwnRTOS` contiene solo los módulos del núcleo básico (`rtos`, `Task`, `Scheduler`, `portable`, `list`, `queue`). `pongGameRTOS` incluye todos.
+En `ledWithMyOwnRTOS` los archivos están en `Inc/` y `Src/`; en `pongGameRTOS`, en `Core/Inc/RTOS/` y `Core/Src/RTOS/`.
 
 ### Configuración (`common.h` y `portable.h`)
 
@@ -96,7 +99,7 @@ RTOS/
 | `RTOS_MAX_TASK_PRIORITIES` | `16` | Número de niveles de prioridad |
 | `RTOS_MIN_STACK_SIZE` | `512` | Tamaño mínimo de stack por tarea (bytes) |
 | `RTOS_TICK_RATE_HZ` | `1000` | Frecuencia del tick (Hz) |
-| `PORTABLE_RTOS_SYSTEM_CLOCK` | `4000000` | Frecuencia del núcleo en Hz (MSI a 4 MHz). **Debe coincidir con el reloj configurado en el micro.** |
+| `PORTABLE_RTOS_SYSTEM_CLOCK` | `4000000` en `ledWithMyOwnRTOS` (MSI, sin PLL)<br/>`80000000` en `pongGameRTOS` (PLL) | Frecuencia del núcleo en Hz. **Debe coincidir con el reloj configurado en el micro**, o el tick no durará 1 ms. |
 
 ---
 
@@ -105,14 +108,14 @@ RTOS/
 ```c
 #include "common.h"
 
-#define MS_TO_TICKS(ms)  ((u64)(ms) * RTOS_TICK_RATE_HZ / 1000U)
+#define MS_TO_TICKS(ms)  ((u32)(ms) * RTOS_TICK_RATE_HZ / 1000U)
 
 TCB_t myTaskLed;
-u8    stackLed[RTOS_MIN_STACK_SIZE] __attribute__((aligned(4)));
+u8    stackLed[RTOS_MIN_STACK_SIZE] __attribute__((aligned(8)));
 
 void LedTask(void){
     for(;;){
-        HAL_GPIO_TogglePin(GPIOB, GPIO_PIN_4);
+        HAL_GPIO_TogglePin(GPIOA, GPIO_PIN_5);
         taskDelay(MS_TO_TICKS(500));   // bloquea la tarea y cede la CPU
     }
 }
@@ -130,39 +133,125 @@ int main(void){
 }
 ```
 
-Uso de un mutex para proteger un recurso compartido (por ejemplo, el bus I2C):
+### Mutex: proteger datos compartidos
 
 ```c
-Mutex_t i2cMutex;
-
-MutexInit(&i2cMutex);      // antes de rtosStart()
+Mutex_t dataMutex;
+MutexInit(&dataMutex);         // antes de rtosStart()
 
 // dentro de una tarea
-MutexLock(&i2cMutex);
-ssd1306_UpdateScreen();
-MutexUnlock(&i2cMutex);
+MutexLock(&dataMutex);         // si otra tarea lo tiene, esta se bloquea
+sharedData = newValue;
+MutexUnlock(&dataMutex);
 ```
 
-> Dentro de las tareas usa `taskDelay()` en lugar de `HAL_Delay()`: `HAL_Delay()` es una espera activa que mantiene ocupada la CPU, mientras que `taskDelay()` bloquea la tarea y deja correr a las demás.
+### Eventos: avisar a otra tarea
+
+```c
+#define EV_FRAME_READY  (1U << 0)
+
+event_t frameEvents;
+eventsInit(&frameEvents, 0);   // antes de rtosStart()
+
+// tarea productora
+eventsSetEvent(&frameEvents, EV_FRAME_READY);
+
+// tarea consumidora
+eventsWaitAny(&frameEvents, EV_FRAME_READY);   // duerme hasta que se active el bit
+eventsClearEvent(&frameEvents, EV_FRAME_READY);
+```
+
+### Semáforo: limitar el acceso a un recurso
+
+```c
+semaphore_t sem;
+semaphoreInit(&sem, 2, 0);     // máximo 2 tareas a la vez, ninguna dentro al inicio
+
+semaphoreLock(&sem);           // entra; la tercera tarea se bloquea
+// ... usar el recurso ...
+semaphoreUnlock(&sem);         // sale y despierta a la siguiente en espera
+```
+
+> **Importante:**
+> - Toda tarea debe bloquearse en cada ciclo (`taskDelay()`, mutex, semáforo o evento). La tarea Idle es la que despierta a las tareas dormidas, y solo se ejecuta cuando no hay ninguna tarea lista: una tarea que espera con un bucle activo deja a las demás bloqueadas para siempre.
+> - Dentro de las tareas usa `taskDelay()` en lugar de `HAL_Delay()`. `HAL_Delay()` es una espera activa que mantiene ocupada la CPU.
+> - `eventsWaitAny()` y `eventsWaitAll()` siempre bloquean, aunque el bit ya esté activo. Para no perder un aviso, comprueba el bit y llama a la espera dentro de una sección crítica, como hace `eventsWaitAndTake()` en `pongGameRTOS/Core/Src/main.c`.
+
+---
+
+## Juego de Pong (`pongGameRTOS`)
+
+Pong para dos jugadores sobre una pantalla OLED de 128×64 px. Cada jugador mueve su paleta con un joystick, y gana el primero que llega a **5 puntos**.
+
+- **Pantalla de inicio**: título y "Presiona START". Las paletas ya se mueven, para probar los joysticks.
+- **Partida**: la bola sale desde el centro, a una altura y en un sentido aleatorios. Rebota en las paredes y en las paletas; el ángulo de salida depende de en qué mitad de la paleta pega, con una componente aleatoria para que el juego no sea determinista. Después de cada punto hay 1 s de pausa antes del siguiente saque.
+- **Fin del juego**: muestra el marcador y el ganador. El botón START/STOP también termina la partida en cualquier momento, y vuelve a empezar desde la pantalla final.
+- **Sonido**: efectos distintos para rebote en pared, rebote en paleta, inicio, punto y fin de la partida.
+
+### Arquitectura de tareas
+
+| Tarea | Prioridad | Periodo | Función |
+|---|:---:|---|---|
+| `SoundTask` | 1 (la más alta) | Espera eventos | Toca el efecto de sonido pedido en el buzzer (PWM con TIM2). Si llegan varios a la vez, toca el más importante. |
+| `InputTask` | 2 | 10 ms | Lee los dos joysticks por ADC y el botón con antirrebote. |
+| `GameTask` | 3 | 30 FPS | Física de la bola, colisiones, marcador y estados del juego. |
+| `RenderTask` | 4 (la más baja) | Espera eventos | Dibuja el frame y lo envía por I2C a la pantalla (~25 ms por frame). Es la única tarea que usa el bus I2C. |
+
+```mermaid
+flowchart LR
+    IN[InputTask<br/>prio 2 · 10 ms] -- inputMutex --> I[(input<br/>joysticks)]
+    IN -- evento EV_BTN_PRESSED --> G
+    I --> G[GameTask<br/>prio 3 · 30 FPS]
+    G -- gameMutex --> S[(game<br/>estado del juego)]
+    G -- evento EV_FRAME_READY --> R[RenderTask<br/>prio 4]
+    S --> R
+    G -- eventos de sonido --> SND[SoundTask<br/>prio 1]
+    R --> OLED[OLED SSD1306<br/>I2C1]
+    SND --> BZ[Buzzer<br/>TIM2 PWM]
+```
+
+- **Mutex**: `inputMutex` protege las lecturas de los joysticks e `gameMutex` el estado del juego. `GameTask` trabaja sobre una copia privada y solo toma el mutex para publicarla; `RenderTask` copia el estado y dibuja sin retener el mutex.
+- **Eventos**: `inputEvents` (botón), `frameEvents` (frame listo) y `soundEvents` (un bit por efecto de sonido).
+
+### Notas sobre CubeMX
+
+El RTOS necesita para sí mismo `SysTick_Handler` y `PendSV_Handler`, así que el `.ioc` está configurado así:
+
+- **SYS → Timebase Source = TIM6**: HAL usa TIM6 para `HAL_GetTick()` / `HAL_Delay()`, y SysTick queda reservado para el RTOS.
+- **NVIC → Code generation**: *Generate IRQ handler* **desactivado** para *System tick timer* y *Pendable request for system service*.
+- En `main()`, PendSV y SysTick se configuran con la **prioridad más baja (15)**, para que el cambio de contexto nunca interrumpa a otra rutina de interrupción.
+
+Si se regenera código con CubeMX, hay que mantener esas opciones; de lo contrario aparecerán errores de *multiple definition* al enlazar. El código propio en `main.c` debe ir dentro de los bloques `/* USER CODE BEGIN ... */ /* USER CODE END ... */` para que CubeMX no lo borre.
 
 ---
 
 ## Hardware
 
 - **Placa:** NUCLEO-L476RG (STM32L476RG, Cortex-M4F, 1 MB Flash, 128 KB RAM)
-- **Pantalla:** OLED SSD1306 128×64 por I2C (dirección `0x3C`), solo en `pongGameRTOS`
+- **Solo en `pongGameRTOS`:** pantalla OLED SSD1306 128×64 por I2C (dirección `0x3C`), 2 joysticks analógicos (solo se usa el eje Y), 1 buzzer **pasivo** y 1 pulsador.
 
-### Conexiones
+### Conexiones de `ledWithMyOwnRTOS`
 
-| Señal | Pin MCU | Conector Arduino | Proyecto |
+| Señal | Pin MCU | Conector Arduino |
+|---|---|---|
+| LED 1 (0.5 Hz) | PB4 | D5 |
+| LED 2 (1 Hz) | PB5 | D4 |
+| LED 3 (5 Hz) | PB3 | D3 |
+| LED 4 (sigue al botón) | PB10 | D6 |
+| Botón (activo en bajo, pull-up interno) | PA8 | D7 |
+
+### Conexiones de `pongGameRTOS`
+
+| Señal | Pin MCU | Conector Arduino | Periférico |
 |---|---|---|---|
-| LED 1 (0.5 Hz) | PB4 | D5 | ambos |
-| LED 2 (1 Hz) | PB5 | D4 | ambos |
-| LED 3 (5 Hz) | PB3 | D3 | ambos |
-| LED 4 (sigue al botón) | PB10 | D6 | ambos |
-| Botón (activo en bajo, pull-up interno) | PA8 | D7 | ambos |
-| SSD1306 SCL | PB6 | D10 | pongGameRTOS |
-| SSD1306 SDA | PB7 | — (morpho CN7) | pongGameRTOS |
+| Joystick 1, eje Y | PA0 | A0 | ADC1 canal 5 |
+| Joystick 2, eje Y | PA1 | A1 | ADC1 canal 6 |
+| Botón START/STOP (activo en bajo, pull-up interno) | PA8 | D7 | GPIO |
+| Buzzer pasivo | PB10 | D6 | TIM2 CH3 (PWM) |
+| SSD1306 SCL | PB8 | D15 | I2C1 |
+| SSD1306 SDA | PB9 | D14 | I2C1 |
+
+Los joysticks y la pantalla se alimentan a **3.3 V**.
 
 ---
 
@@ -172,8 +261,8 @@ MutexUnlock(&i2cMutex);
 
 - [VS Code](https://code.visualstudio.com/) con la extensión **STM32Cube for Visual Studio Code**
   (instala automáticamente CMake, Ninja y la toolchain `arm-none-eabi-gcc` como *bundles*).
-- [STM32CubeMX](https://www.st.com/en/development-tools/stm32cubemx.html) (solo para modificar la configuración de `pongGameRTOS.ioc`).
-- Drivers ST-Link.
+- [STM32CubeMX](https://www.st.com/en/development-tools/stm32cubemx.html) (solo para modificar `pongGameRTOS.ioc`).
+- Drivers ST-Link (o un J-Link).
 
 ### Pasos
 
@@ -186,32 +275,27 @@ MutexUnlock(&i2cMutex);
 4. Selecciona el preset **Debug** y compila (**CMake: Build** o `F7`).
 5. Conecta la Nucleo por USB y depura / carga con **F5**.
 
-### Notas sobre `pongGameRTOS` y CubeMX
-
-El RTOS necesita para sí mismo los manejadores `SysTick_Handler` y `PendSV_Handler`, así que el proyecto `.ioc` está configurado de esta forma:
-
-- **SYS → Timebase Source = TIM6**: HAL usa TIM6 para `HAL_GetTick()` / `HAL_Delay()`, y SysTick queda reservado para el RTOS.
-- **NVIC → Code generation**: *Generate IRQ handler* **desactivado** para *System tick timer* y *Pendable request for system service*.
-
-Si se regenera código con CubeMX, hay que mantener esas opciones; de lo contrario aparecerán errores de *multiple definition* al enlazar. El código propio en `main.c` debe ir dentro de los bloques `/* USER CODE BEGIN ... */ /* USER CODE END ... */` para que CubeMX no lo borre.
-
 ---
 
 ## Limitaciones conocidas
 
+- La tarea Idle es la que despierta a las tareas dormidas, así que **todas las tareas deben bloquearse** en cada ciclo (ver *Uso básico*).
 - Todas las tareas usan el **MSP** (*Main Stack Pointer*); no hay separación entre stack de tareas (PSP) y stack del kernel.
 - **No se guarda el contexto de la FPU**: las tareas no deberían usar operaciones en coma flotante.
-- No hay herencia de prioridad en el mutex (posible inversión de prioridad).
-- El juego de Pong está en desarrollo; por ahora `pongGameRTOS` ejecuta la demo de LEDs y botón sobre HAL.
+- El mutex no tiene herencia de prioridad (posible inversión de prioridad).
+- `taskDelete()`, `taskSuspend()`, `taskResume()` y `taskYield()` están declaradas, pero todavía solo validan sus parámetros.
 
 ---
 
 ## Hoja de ruta
 
-- [ ] Juego de Pong sobre el SSD1306 (tareas de entrada, lógica y dibujo)
+- [x] RTOS básico con planificador preemptivo, `taskDelay()` y tarea Idle
+- [x] Mutex, semáforos y eventos
+- [x] Juego de Pong sobre el SSD1306
 - [ ] Uso de PSP para las tareas y MSP para el kernel
 - [ ] Guardado del contexto de la FPU
 - [ ] Herencia de prioridad en el mutex
+- [ ] Implementar `taskDelete()`, `taskSuspend()` y `taskResume()`
 
 ---
 
