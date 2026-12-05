@@ -10,7 +10,14 @@
 //definicion funciones privadas
 
 //definicion funciones publicas
-
+/***
+ * @brief Initializes the semaphore with the specified maximum count and initial count.
+ * @details This function initializes the semaphore with the specified maximum count and initial count.
+ * @param semaphore Semaphore handler
+ * @param maxCount Maximum count of the semaphore
+ * @param initialCount Initial count of the semaphore
+ * @return Result of the operation
+ */
 u16 semaphoreInit(semaphoreHandler_t semaphore, u16 maxCount, u16 initialCount){
     if(semaphore == NULL){
         return SEMAPHORE_ERROR_NULL_PARAM;
@@ -26,6 +33,12 @@ u16 semaphoreInit(semaphoreHandler_t semaphore, u16 maxCount, u16 initialCount){
     return queueInit(&semaphore->waitQueue);
 }
 
+/***
+ * @brief Locks the semaphore and blocks the current task if the semaphore is unavailable.
+ * @details This function locks the semaphore and blocks the current task if the semaphore is unavailable.
+ * @param semaphore Semaphore handler
+ * @return Result of the operation
+ */
 u16 semaphoreLock(semaphoreHandler_t semaphore){//take
     u16 res = SEMAPHORE_ERROR_NULL_PARAM;
     if(semaphore != NULL){
@@ -57,6 +70,12 @@ u16 semaphoreLock(semaphoreHandler_t semaphore){//take
     return res;
 }
 
+/***
+ * @brief Unlocks the semaphore and wakes up any tasks waiting for it.
+ * @details This function unlocks the semaphore and wakes up any tasks that are waiting for it.
+ * @param semaphore Semaphore handler
+ * @return Result of the operation
+ */
 u16 semaphoreUnlock(semaphoreHandler_t semaphore){//release
     u16 res = SEMAPHORE_ERROR_NULL_PARAM;
     if(semaphore != NULL){
@@ -107,6 +126,12 @@ u16 semaphoreUnlock(semaphoreHandler_t semaphore){//release
 }
 
 
+/***
+ * @brief Gets the current count of the semaphore.
+ * @details This function retrieves the current count of the semaphore.
+ * @param semaphore Semaphore handler
+ * @return Current count of the semaphore
+ */
 u16 semaphoreGetCount(semaphoreHandler_t semaphore){
     u16 res = 0;
     portableDisableInterrupts();
@@ -118,6 +143,12 @@ u16 semaphoreGetCount(semaphoreHandler_t semaphore){
 }
 
 
+/***
+ * @brief Gets the maximum limit of the semaphore.
+ * @details This function retrieves the maximum limit of the semaphore.
+ * @param semaphore Semaphore handler
+ * @return Maximum limit of the semaphore
+ */
 u16 semaphoreGetLimit(semaphoreHandler_t semaphore){
     u16 res = 0;
     portableDisableInterrupts();

@@ -546,9 +546,9 @@ static u16 eventsWaitAndTake(eventHandler_t ev, u16 bits)
   while (got == 0) {
     portableDisableInterrupts();
     if ((ev->events & bits) == 0) {
-      eventsWaitAny(ev, bits);          // encola la tarea; el cambio de contexto queda pendiente
+      eventsWaitAny(ev, bits);          // duerme la tarea, y espera un setEvent adecuado para ser despertado
     }
-    portableEnableInterrupts();         // aquí se bloquea la tarea si no había bits
+    portableEnableInterrupts();
     got = eventsTake(ev, bits);         // al despertar: leer y borrar
   }
   return got;
@@ -695,6 +695,7 @@ static void gameServe(game_t *g, s32 *vx, s32 *vy, s8 direction)
  * @brief InputTask: lee joysticks y botón cada 10 ms.
  *  - Joysticks -> input.joy[] (protegido con inputMutex).
  *  - Flanco de pulsación del botón (con antirrebote) -> evento EV_BTN_PRESSED.
+ * @details El botón es activo en bajo, así que se considera presionado cuando el pin es 0.
  */
 void InputTask(void)
 {
@@ -743,6 +744,8 @@ void InputTask(void)
  * @brief GameTask: bucle principal a 30 FPS.
  * Trabaja sobre una copia privada 'g' y al final de cada frame la publica en
  * 'game' con gameMutex (sección crítica corta). Luego avisa a RenderTask.
+ * @details La bola se mueve a velocidad constante, y rebota en paredes y paletas. Cuando
+ * un jugador anota, se pausa 1 segundo antes del saque. Cuando un jugador llega a WIN_SCORE, se pasa a GAME_OVER y se muestra el ganador.
  */
 void GameTask(void)
 {

@@ -10,6 +10,14 @@
 //definicion funciones privadas
 
 //definicion funciones publicas
+/***
+ * @brief Initializes the event handler with the specified initial events.
+ * @details This function initializes the event handler with the specified initial events. 
+ * It sets the initial events and initializes the wait queue for tasks waiting on events.
+ * @param event Event handler
+ * @param init Initial events to set in the event handler
+ * @return Result of the operation
+ */
 u16 eventsInit(eventHandler_t event, u16 init){
     if(event == NULL){
         return EVENT_ERROR_NULL_PARAM;
@@ -19,7 +27,15 @@ u16 eventsInit(eventHandler_t event, u16 init){
     return queueInit(&event->waitQueue);
 }
 
-
+/***
+ * @brief Sets the specified events in the event handler and wakes up any tasks waiting for those events.
+ * @details This function sets the specified events in the event handler and wakes up any tasks that are waiting for those events. 
+ * If a task is waiting for any of the specified events, it will be unblocked. If a task is waiting for all of the specified events, 
+ * it will be unblocked only if all of those events are set.
+ * @param event Event handler
+ * @param bits Bits representing the events to set
+ * @return Result of the operation
+*/
 u16 eventsSetEvent(eventHandler_t event, u16 bits){
     u16 res = EVENT_ERROR_NULL_PARAM;
     if(event != NULL){
@@ -81,6 +97,13 @@ u16 eventsSetEvent(eventHandler_t event, u16 bits){
 }
 
 
+/***
+ * @brief Clears the specified events in the event handler.
+ * @details This function clears the specified events in the event handler.
+ * @param event Event handler
+ * @param bits Bits representing the events to clear
+ * @return Result of the operation
+ */
 u16 eventsClearEvent(eventHandler_t event, u16 bits){
     u16 res = EVENT_ERROR_NULL_PARAM;
     if(event != NULL){
